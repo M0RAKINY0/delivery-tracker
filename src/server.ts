@@ -4,6 +4,8 @@ import { loadConfig } from "./config.js";
 import { createDb } from "./db/index.js";
 import { fromPromise } from "./domain/result.js";
 import { createRedis } from "./redis/index.js";
+import { DrizzleDeliveryRepository } from "./repositories/delivery.repository.js";
+import { DeliveryService } from "./services/delivery.service.js";
 
 async function start(): Promise<void> {
   const configResult = loadConfig();
@@ -15,6 +17,8 @@ async function start(): Promise<void> {
   const config = configResult.value;
   const dbConnection = createDb(config.DATABASE_URL);
   const redisConnection = createRedis(config.REDIS_URL);
+  const repository = new DrizzleDeliveryRepository(dbConnection.db);
+  const deliveryService = new DeliveryService(repository);
 
   const app = await buildApp({
     logger: { level: config.LOG_LEVEL },
@@ -22,6 +26,7 @@ async function start(): Promise<void> {
       checkPostgres: dbConnection.checkHealth,
       checkRedis: redisConnection.checkHealth,
     },
+    deliveryService,
   });
 
   const shutdown = async (signal: string) => {
