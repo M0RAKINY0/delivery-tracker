@@ -4,6 +4,8 @@ import { loadConfig } from "./config.js";
 import { createDb } from "./db/index.js";
 import { fromPromise } from "./domain/result.js";
 import { createRedis } from "./redis/index.js";
+import { RedisTokenBucketRateLimiter } from "./redis/rate-limiter.js";
+import { RedisTrackCache } from "./redis/track-cache.js";
 import { DrizzleDeliveryRepository } from "./repositories/delivery.repository.js";
 import { DeliveryService } from "./services/delivery.service.js";
 
@@ -19,6 +21,16 @@ async function start(): Promise<void> {
   const redisConnection = createRedis(config.REDIS_URL);
   const repository = new DrizzleDeliveryRepository(dbConnection.db);
   const deliveryService = new DeliveryService(repository);
+  const trackCache = new RedisTrackCache(redisConnection.client, {
+    ttlSeconds: 30,
+  });
+  const locationRateLimiter = new RedisTokenBucketRateLimiter(
+    redisConnection.client,
+    {
+      capacity: 10,
+      refillRatePerSecond: 1,
+    },
+  );
 
   const app = await buildApp({
     logger: { level: config.LOG_LEVEL },
@@ -27,6 +39,8 @@ async function start(): Promise<void> {
       checkRedis: redisConnection.checkHealth,
     },
     deliveryService,
+    trackCache,
+    locationRateLimiter,
   });
 
   const shutdown = async (signal: string) => {

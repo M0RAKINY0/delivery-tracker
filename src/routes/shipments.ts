@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { SHIPMENT_STATUSES } from "../domain/state-machine.js";
 import type { RealtimeBroadcaster } from "../realtime/broadcaster.js";
+import type { TrackCache } from "../redis/track-cache.js";
 import type { DeliveryService } from "../services/delivery.service.js";
 import { parseWithSchema, sendError, sendResult } from "./http-helpers.js";
 
@@ -37,13 +38,14 @@ const updateStatusBodySchema = z.object({
 export interface ShipmentRouteDeps {
   service: DeliveryService;
   realtime?: RealtimeBroadcaster;
+  trackCache?: TrackCache;
 }
 
 export async function registerShipmentRoutes(
   app: FastifyInstance,
   deps: ShipmentRouteDeps,
 ): Promise<void> {
-  const { service, realtime } = deps;
+  const { service, realtime, trackCache } = deps;
 
   app.post("/shipments", async (request, reply) => {
     const body = parseWithSchema(createShipmentBodySchema, request.body);
@@ -83,6 +85,10 @@ export async function registerShipmentRoutes(
     if (!result.ok) return sendError(reply, result.error);
 
     const shipment = result.value;
+    if (trackCache) {
+      await trackCache.invalidate([shipment.id, shipment.trackingNumber]);
+    }
+
     if (realtime && shipment.courierId && shipment.assignedAt) {
       realtime.emitCourierAssigned({
         shipmentId: shipment.id,
@@ -108,6 +114,10 @@ export async function registerShipmentRoutes(
     if (!result.ok) return sendError(reply, result.error);
 
     const shipment = result.value;
+    if (trackCache) {
+      await trackCache.invalidate([shipment.id, shipment.trackingNumber]);
+    }
+
     if (realtime) {
       realtime.emitStatusUpdate({
         shipmentId: shipment.id,
@@ -129,7 +139,25 @@ export async function registerShipmentRoutes(
     );
     if (!params.ok) return sendError(reply, params.error);
 
+    if (trackCache) {
+      const cached = await trackCache.get(params.value.id);
+      if (cached) {
+        reply.header("X-Cache", "HIT");
+        return reply.code(200).send(cached);
+      }
+    }
+
     const result = await service.trackShipment(params.value.id);
-    return sendResult(reply, result);
+    if (!result.ok) return sendError(reply, result.error);
+
+    if (trackCache) {
+      await trackCache.set(
+        [result.value.shipment.id, result.value.shipment.trackingNumber],
+        result.value,
+      );
+      reply.header("X-Cache", "MISS");
+    }
+
+    return reply.code(200).send(result.value);
   });
 }

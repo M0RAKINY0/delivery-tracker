@@ -28,7 +28,7 @@ export interface TrackingSnapshot {
 
 export interface RecordedPingResult {
   ping: LocationPingRow;
-  activeShipmentIds: string[];
+  activeShipments: Array<{ id: string; trackingNumber: string }>;
 }
 
 export class DeliveryService {
@@ -178,7 +178,10 @@ export class DeliveryService {
 
     return ok({
       ping: pingResult.value,
-      activeShipmentIds: activeResult.value.map((shipment) => shipment.id),
+      activeShipments: activeResult.value.map((shipment) => ({
+        id: shipment.id,
+        trackingNumber: shipment.trackingNumber,
+      })),
     });
   }
 
