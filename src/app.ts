@@ -3,6 +3,8 @@ import {
   createSocketRealtime,
   type RealtimeBroadcaster,
 } from "./realtime/broadcaster.js";
+import type { RateLimiter } from "./redis/rate-limiter.js";
+import type { TrackCache } from "./redis/track-cache.js";
 import { registerCourierRoutes } from "./routes/couriers.js";
 import { type HealthCheckDeps, registerHealthRoutes } from "./routes/health.js";
 import { registerShipmentRoutes } from "./routes/shipments.js";
@@ -13,6 +15,8 @@ export interface BuildAppOptions {
   health: HealthCheckDeps;
   deliveryService?: DeliveryService;
   realtime?: RealtimeBroadcaster | false;
+  trackCache?: TrackCache;
+  locationRateLimiter?: RateLimiter;
 }
 
 export async function buildApp(
@@ -39,10 +43,15 @@ export async function buildApp(
     await registerCourierRoutes(app, {
       service: options.deliveryService,
       ...(realtime ? { realtime } : {}),
+      ...(options.trackCache ? { trackCache: options.trackCache } : {}),
+      ...(options.locationRateLimiter
+        ? { locationRateLimiter: options.locationRateLimiter }
+        : {}),
     });
     await registerShipmentRoutes(app, {
       service: options.deliveryService,
       ...(realtime ? { realtime } : {}),
+      ...(options.trackCache ? { trackCache: options.trackCache } : {}),
     });
   }
 

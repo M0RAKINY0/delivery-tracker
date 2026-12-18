@@ -1,6 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { rateLimitError } from "../domain/errors.js";
 import type { RealtimeBroadcaster } from "../realtime/broadcaster.js";
+import type { RateLimiter } from "../redis/rate-limiter.js";
+import type { TrackCache } from "../redis/track-cache.js";
 import type { DeliveryService } from "../services/delivery.service.js";
 import { parseWithSchema, sendError, sendResult } from "./http-helpers.js";
 
@@ -21,13 +24,15 @@ const locationPingBodySchema = z.object({
 export interface CourierRouteDeps {
   service: DeliveryService;
   realtime?: RealtimeBroadcaster;
+  trackCache?: TrackCache;
+  locationRateLimiter?: RateLimiter;
 }
 
 export async function registerCourierRoutes(
   app: FastifyInstance,
   deps: CourierRouteDeps,
 ): Promise<void> {
-  const { service, realtime } = deps;
+  const { service, realtime, trackCache, locationRateLimiter } = deps;
 
   app.post("/couriers", async (request, reply) => {
     const body = parseWithSchema(createCourierBodySchema, request.body);
@@ -46,6 +51,27 @@ export async function registerCourierRoutes(
     const params = parseWithSchema(courierIdParamsSchema, request.params);
     if (!params.ok) return sendError(reply, params.error);
 
+    if (locationRateLimiter) {
+      const decision = await locationRateLimiter.consume(params.value.id);
+      const headers = {
+        "X-RateLimit-Limit": String(decision.limit),
+        "X-RateLimit-Remaining": String(decision.remaining),
+      };
+      reply.header("X-RateLimit-Limit", headers["X-RateLimit-Limit"]);
+      reply.header("X-RateLimit-Remaining", headers["X-RateLimit-Remaining"]);
+
+      if (!decision.allowed) {
+        return sendError(
+          reply,
+          rateLimitError(
+            "Location ping rate limit exceeded",
+            decision.retryAfterSeconds,
+            headers,
+          ),
+        );
+      }
+    }
+
     const body = parseWithSchema(locationPingBodySchema, request.body);
     if (!body.ok) return sendError(reply, body.error);
 
@@ -58,11 +84,20 @@ export async function registerCourierRoutes(
 
     if (!result.ok) return sendError(reply, result.error);
 
-    const { ping, activeShipmentIds } = result.value;
+    const { ping, activeShipments } = result.value;
+
+    if (trackCache && activeShipments.length > 0) {
+      const keysToInvalidate = activeShipments.flatMap((s) => [
+        s.id,
+        s.trackingNumber,
+      ]);
+      await trackCache.invalidate(keysToInvalidate);
+    }
+
     if (realtime) {
-      for (const shipmentId of activeShipmentIds) {
+      for (const shipment of activeShipments) {
         realtime.emitLocationUpdate({
-          shipmentId,
+          shipmentId: shipment.id,
           courierId: ping.courierId,
           latitude: ping.latitude,
           longitude: ping.longitude,
