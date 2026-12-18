@@ -27,6 +27,7 @@ The whole product is one thing: a customer sees their package's location on a ma
 1. **Set up Postgres.** A free Supabase project or a local install both work fine, no extensions needed for this version.
 2. **Set up Redis.** A free Upstash instance, or `docker run -p 6379:6379 redis` locally.
 3. **Init the project.**
+
    ```
    mkdir delivery-tracking && cd delivery-tracking
    npm init -y
@@ -45,31 +46,51 @@ The whole product is one thing: a customer sees their package's location on a ma
 Three tables, defined in `src/db/schema.ts`.
 
 ```typescript
-import { pgTable, uuid, text, doublePrecision, timestamp, index } from 'drizzle-orm/pg-core';
+import {
+  pgTable,
+  uuid,
+  text,
+  doublePrecision,
+  timestamp,
+  index,
+} from "drizzle-orm/pg-core";
 
-export const couriers = pgTable('couriers', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  name: text('name').notNull(),
+export const couriers = pgTable("couriers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
 });
 
-export const shipments = pgTable('shipments', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  pickupAddress: text('pickup_address').notNull(),
-  dropoffAddress: text('dropoff_address').notNull(),
-  status: text('status').notNull().default('created'),
-  courierId: uuid('courier_id').references(() => couriers.id),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+export const shipments = pgTable("shipments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  pickupAddress: text("pickup_address").notNull(),
+  dropoffAddress: text("dropoff_address").notNull(),
+  status: text("status").notNull().default("created"),
+  courierId: uuid("courier_id").references(() => couriers.id),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 });
 
-export const locationPings = pgTable('location_pings', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  courierId: uuid('courier_id').notNull().references(() => couriers.id),
-  latitude: doublePrecision('latitude').notNull(),
-  longitude: doublePrecision('longitude').notNull(),
-  recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
-}, (table) => ({
-  courierIdx: index('idx_location_pings_courier').on(table.courierId, table.recordedAt),
-}));
+export const locationPings = pgTable(
+  "location_pings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    courierId: uuid("courier_id")
+      .notNull()
+      .references(() => couriers.id),
+    latitude: doublePrecision("latitude").notNull(),
+    longitude: doublePrecision("longitude").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    courierIdx: index("idx_location_pings_courier").on(
+      table.courierId,
+      table.recordedAt,
+    ),
+  }),
+);
 ```
 
 Plain latitude and longitude columns are enough here. No geospatial extension needed since there's no distance-based matching to do, that's the Uber MVP's job. Query through Drizzle's builder, for example `db.select().from(locationPings).where(eq(locationPings.courierId, id)).orderBy(desc(locationPings.recordedAt)).limit(20)` for the `/track` endpoint, rather than hand-written SQL strings.
@@ -88,9 +109,9 @@ failed     -> (none)
 
 ```typescript
 const TRANSITIONS: Record<string, string[]> = {
-  created: ['picked_up', 'failed'],
-  picked_up: ['in_transit', 'failed'],
-  in_transit: ['delivered', 'failed'],
+  created: ["picked_up", "failed"],
+  picked_up: ["in_transit", "failed"],
+  in_transit: ["delivered", "failed"],
   delivered: [],
   failed: [],
 };
