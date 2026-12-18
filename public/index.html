@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Delivery Tracker — Live Map</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      crossorigin=""
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar">
+        <header class="header">
+          <div>
+            <h1>Delivery Tracker</h1>
+            <p class="subtitle">Real-time Socket.io + Leaflet</p>
+          </div>
+          <span id="socket-badge" class="badge badge-muted">Connecting</span>
+        </header>
+
+        <section class="card">
+          <h2>Track Shipment</h2>
+          <form id="track-form" class="row">
+            <input
+              id="shipment-input"
+              type="text"
+              placeholder="UUID or TRK-XXXXXXXX"
+              autocomplete="off"
+              required
+            />
+            <button type="submit">Track</button>
+          </form>
+
+          <div class="meta-grid">
+            <div>
+              <span class="label">Tracking #</span>
+              <strong id="meta-tracking">—</strong>
+            </div>
+            <div>
+              <span class="label">Status</span>
+              <strong id="meta-status">—</strong>
+            </div>
+            <div>
+              <span class="label">Courier</span>
+              <strong id="meta-courier">—</strong>
+            </div>
+            <div>
+              <span class="label">Last Cache</span>
+              <strong id="meta-cache">—</strong>
+            </div>
+          </div>
+
+          <ol id="status-steps" class="steps">
+            <li data-step="created">created</li>
+            <li data-step="picked_up">picked_up</li>
+            <li data-step="in_transit">in_transit</li>
+            <li data-step="delivered">delivered</li>
+          </ol>
+        </section>
+
+        <section class="card">
+          <h2>Demo &amp; Simulator</h2>
+          <p class="hint">
+            Runs the real REST API end-to-end and streams live pings over Socket.io.
+          </p>
+          <div class="button-stack">
+            <button id="simulate-btn" type="button" class="primary">
+              Create &amp; Simulate Delivery
+            </button>
+            <button id="burst-btn" type="button" class="secondary" disabled>
+              Burst 12 Pings (Trigger 429)
+            </button>
+          </div>
+        </section>
+
+        <section class="card log-card">
+          <h2>Live Event Feed</h2>
+          <ul id="event-log" class="event-log"></ul>
+        </section>
+      </aside>
+
+      <main class="map-pane">
+        <div id="map"></div>
+      </main>
+    </div>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      crossorigin=""
+    ></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>
