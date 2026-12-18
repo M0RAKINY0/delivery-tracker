@@ -1,55 +1,64 @@
 import {
-  integer,
+  doublePrecision,
+  index,
   pgTable,
-  serial,
   text,
   timestamp,
   uuid,
-  varchar,
-  doublePrecision,
 } from "drizzle-orm/pg-core";
 
-
-export const Courier = pgTable("Couriers",{
-    id: uuid("id").defaultRandom().primaryKey(),
-    name: text(),
+export const couriers = pgTable("couriers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
 });
 
-export const shipment =pgTable("shipment",{
-    id: uuid().primaryKey(),
-    trackingNumber: varchar().unique(),
-    pickupAddress: varchar().notNull(),
-    dropOff: varchar().notNull(),
-    courierId: uuid().references(()=> Courier.id),
-    status: varchar().notNull().default("pending"),
-    currentLocation: text(),
-    createdAt: timestamp("created_at").defaultNow().notNull(),
-    updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+export const shipments = pgTable(
+  "shipments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    trackingNumber: text("tracking_number").notNull().unique(),
+    pickupAddress: text("pickup_address").notNull(),
+    dropoffAddress: text("dropoff_address").notNull(),
+    status: text("status").notNull().default("created"),
+    courierId: uuid("courier_id").references(() => couriers.id),
+    assignedAt: timestamp("assigned_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("idx_shipments_courier").on(table.courierId)],
+);
 
-export const LocationPings = pgTable("real time location",{
-    id: uuid(),
-    courierId: uuid().references(()=> Courier.id),
-    longitude: doublePrecision("latitude"),
-    latitude: doublePrecision("longitude"),
-});
+export const locationPings = pgTable(
+  "location_pings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    courierId: uuid("courier_id")
+      .notNull()
+      .references(() => couriers.id),
+    latitude: doublePrecision("latitude").notNull(),
+    longitude: doublePrecision("longitude").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("idx_location_pings_courier").on(table.courierId, table.recordedAt),
+  ],
+);
 
+export type CourierRow = typeof couriers.$inferSelect;
+export type NewCourierRow = typeof couriers.$inferInsert;
 
+export type ShipmentRow = typeof shipments.$inferSelect;
+export type NewShipmentRow = typeof shipments.$inferInsert;
 
-//ai generated demo 
-// import {
-//   integer,
-//   pgTable,
-//   serial,
-//   text,
-//   timestamp,
-// } from "drizzle-orm/pg-core";
-
-// export const deliveries = pgTable("deliveries", {
-//   id: serial("id").primaryKey(),
-//   trackingNumber: text("tracking_number").notNull().unique(),
-//   status: text("status").notNull().default("pending"),
-//   currentLocation: text("current_location"),
-//   createdAt: timestamp("created_at").defaultNow().notNull(),
-//   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-// });
+export type LocationPingRow = typeof locationPings.$inferSelect;
+export type NewLocationPingRow = typeof locationPings.$inferInsert;

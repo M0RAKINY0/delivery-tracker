@@ -1,13 +1,35 @@
-import "dotenv/config";
-import postgres from "postgres";
-import { drizzle } from "drizzle-orm/postgres-js";
+import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import postgres, { type Sql } from "postgres";
+import { fromPromise } from "../domain/result.js";
+import * as schema from "./schema.js";
 
-const databaseUrl = process.env.DATABASE_URL;
+export type Database = PostgresJsDatabase<typeof schema>;
 
-if (!databaseUrl) {
-  throw new Error("DATABASE_URL is not set");
+export interface DbConnection {
+  db: Database;
+  client: Sql;
+  checkHealth: () => Promise<boolean>;
+  close: () => Promise<void>;
 }
 
-const client = postgres(databaseUrl);
+export function createDb(databaseUrl: string): DbConnection {
+  const client = postgres(databaseUrl, {
+    max: 10,
+    idle_timeout: 20,
+    connect_timeout: 10,
+  });
 
-export const db = drizzle({ client });
+  const db = drizzle(client, { schema });
+
+  return {
+    db,
+    client,
+    async checkHealth(): Promise<boolean> {
+      const result = await fromPromise(client`SELECT 1`);
+      return result.ok;
+    },
+    async close(): Promise<void> {
+      await client.end({ timeout: 5 });
+    },
+  };
+}
