@@ -22,6 +22,7 @@ RUN npm ci --omit=dev
 
 COPY --from=builder /usr/src/app/dist ./dist
 COPY --from=builder /usr/src/app/drizzle ./drizzle
+COPY public ./public
 
 USER node
 EXPOSE 3232

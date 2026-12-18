@@ -8,6 +8,7 @@ import type { TrackCache } from "./redis/track-cache.js";
 import { registerCourierRoutes } from "./routes/couriers.js";
 import { type HealthCheckDeps, registerHealthRoutes } from "./routes/health.js";
 import { registerShipmentRoutes } from "./routes/shipments.js";
+import { registerUiRoutes } from "./routes/ui.js";
 import type { DeliveryService } from "./services/delivery.service.js";
 
 export interface BuildAppOptions {
@@ -38,6 +39,7 @@ export async function buildApp(
   }
 
   await registerHealthRoutes(app, options.health);
+  await registerUiRoutes(app);
 
   if (options.deliveryService) {
     await registerCourierRoutes(app, {
