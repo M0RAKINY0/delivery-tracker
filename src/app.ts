@@ -1,4 +1,8 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import {
+  createSocketRealtime,
+  type RealtimeBroadcaster,
+} from "./realtime/broadcaster.js";
 import { registerCourierRoutes } from "./routes/couriers.js";
 import { type HealthCheckDeps, registerHealthRoutes } from "./routes/health.js";
 import { registerShipmentRoutes } from "./routes/shipments.js";
@@ -8,6 +12,7 @@ export interface BuildAppOptions {
   logger?: boolean | { level: string };
   health: HealthCheckDeps;
   deliveryService?: DeliveryService;
+  realtime?: RealtimeBroadcaster | false;
 }
 
 export async function buildApp(
@@ -17,11 +22,28 @@ export async function buildApp(
     logger: options.logger ?? true,
   });
 
+  const realtime =
+    options.realtime === false
+      ? undefined
+      : (options.realtime ?? createSocketRealtime(app.server));
+
+  if (realtime) {
+    app.addHook("onClose", async () => {
+      await realtime.close();
+    });
+  }
+
   await registerHealthRoutes(app, options.health);
 
   if (options.deliveryService) {
-    await registerCourierRoutes(app, options.deliveryService);
-    await registerShipmentRoutes(app, options.deliveryService);
+    await registerCourierRoutes(app, {
+      service: options.deliveryService,
+      ...(realtime ? { realtime } : {}),
+    });
+    await registerShipmentRoutes(app, {
+      service: options.deliveryService,
+      ...(realtime ? { realtime } : {}),
+    });
   }
 
   return app;
