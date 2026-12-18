@@ -2,12 +2,19 @@
   "name": "delivery-tracker",
   "version": "1.0.0",
   "type": "module",
-  "description": "a  service that is used to track packages in real time. built with typesctipt",
-  "main": "index.js",
+  "description": "Real-time package delivery tracking service built with TypeScript, Fastify, Drizzle, Redis, and Socket.io",
+  "main": "dist/server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:check": "drizzle-kit check",
     "db:studio": "drizzle-kit studio"
   },
   "repository": {
@@ -28,13 +35,14 @@
     "ioredis": "^6.0.0",
     "pino": "^10.3.1",
     "postgres": "^3.4.9",
-    "ws": "^8.21.3",
     "zod": "^4.5.4"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^26.4.1",
     "drizzle-kit": "^0.31.10",
     "tsx": "^4.23.13",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
