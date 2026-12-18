@@ -107,6 +107,11 @@ export function createSocketRealtime(
       io.to(shipmentRoom(event.shipmentId)).emit("shipment:assigned", event);
     },
     close(): Promise<void> {
+      io.disconnectSockets(true);
+      io.removeAllListeners();
+      if (!httpServer.listening) {
+        return Promise.resolve();
+      }
       return new Promise((resolve) => {
         io.close(() => resolve());
       });

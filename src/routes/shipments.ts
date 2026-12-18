@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { SHIPMENT_STATUSES } from "../domain/state-machine.js";
+import type { RealtimeBroadcaster } from "../realtime/broadcaster.js";
 import type { DeliveryService } from "../services/delivery.service.js";
 import { parseWithSchema, sendError, sendResult } from "./http-helpers.js";
 
@@ -33,10 +34,17 @@ const updateStatusBodySchema = z.object({
   status: z.enum(SHIPMENT_STATUSES),
 });
 
+export interface ShipmentRouteDeps {
+  service: DeliveryService;
+  realtime?: RealtimeBroadcaster;
+}
+
 export async function registerShipmentRoutes(
   app: FastifyInstance,
-  service: DeliveryService,
+  deps: ShipmentRouteDeps,
 ): Promise<void> {
+  const { service, realtime } = deps;
+
   app.post("/shipments", async (request, reply) => {
     const body = parseWithSchema(createShipmentBodySchema, request.body);
     if (!body.ok) return sendError(reply, body.error);
@@ -72,7 +80,18 @@ export async function registerShipmentRoutes(
       shipmentId: params.value.id,
       courierId: body.value.courierId,
     });
-    return sendResult(reply, result);
+    if (!result.ok) return sendError(reply, result.error);
+
+    const shipment = result.value;
+    if (realtime && shipment.courierId && shipment.assignedAt) {
+      realtime.emitCourierAssigned({
+        shipmentId: shipment.id,
+        courierId: shipment.courierId,
+        assignedAt: shipment.assignedAt.toISOString(),
+      });
+    }
+
+    return reply.code(200).send(shipment);
   });
 
   app.post("/shipments/:id/status", async (request, reply) => {
@@ -86,7 +105,21 @@ export async function registerShipmentRoutes(
       shipmentId: params.value.id,
       status: body.value.status,
     });
-    return sendResult(reply, result);
+    if (!result.ok) return sendError(reply, result.error);
+
+    const shipment = result.value;
+    if (realtime) {
+      realtime.emitStatusUpdate({
+        shipmentId: shipment.id,
+        status: body.value.status,
+        updatedAt: shipment.updatedAt.toISOString(),
+        completedAt: shipment.completedAt
+          ? shipment.completedAt.toISOString()
+          : null,
+      });
+    }
+
+    return reply.code(200).send(shipment);
   });
 
   app.get("/shipments/:id/track", async (request, reply) => {

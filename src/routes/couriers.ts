@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import type { RealtimeBroadcaster } from "../realtime/broadcaster.js";
 import type { DeliveryService } from "../services/delivery.service.js";
 import { parseWithSchema, sendError, sendResult } from "./http-helpers.js";
 
@@ -17,10 +18,17 @@ const locationPingBodySchema = z.object({
   recordedAt: z.coerce.date().optional(),
 });
 
+export interface CourierRouteDeps {
+  service: DeliveryService;
+  realtime?: RealtimeBroadcaster;
+}
+
 export async function registerCourierRoutes(
   app: FastifyInstance,
-  service: DeliveryService,
+  deps: CourierRouteDeps,
 ): Promise<void> {
+  const { service, realtime } = deps;
+
   app.post("/couriers", async (request, reply) => {
     const body = parseWithSchema(createCourierBodySchema, request.body);
     if (!body.ok) return sendError(reply, body.error);
@@ -49,6 +57,20 @@ export async function registerCourierRoutes(
     });
 
     if (!result.ok) return sendError(reply, result.error);
-    return reply.code(201).send(result.value.ping);
+
+    const { ping, activeShipmentIds } = result.value;
+    if (realtime) {
+      for (const shipmentId of activeShipmentIds) {
+        realtime.emitLocationUpdate({
+          shipmentId,
+          courierId: ping.courierId,
+          latitude: ping.latitude,
+          longitude: ping.longitude,
+          recordedAt: ping.recordedAt.toISOString(),
+        });
+      }
+    }
+
+    return reply.code(201).send(ping);
   });
 }
