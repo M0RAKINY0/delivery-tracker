@@ -206,6 +206,13 @@ describe("Delivery REST API", () => {
     });
     expect(missingShipment.statusCode).toBe(404);
 
+    const missingCourierPing = await app.inject({
+      method: "POST",
+      url: "/couriers/00000000-0000-4000-8000-000000000000/location",
+      payload: { latitude: 6.45, longitude: 3.42 },
+    });
+    expect(missingCourierPing.statusCode).toBe(404);
+
     // Courier cannot hold two active shipments simultaneously
     const courier = (
       await app.inject({
