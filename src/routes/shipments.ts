@@ -5,6 +5,11 @@ import type { RealtimeBroadcaster } from "../realtime/broadcaster.js";
 import type { TrackCache } from "../redis/track-cache.js";
 import type { DeliveryService } from "../services/delivery.service.js";
 import { parseWithSchema, sendError, sendResult } from "./http-helpers.js";
+import {
+  shipmentListResponseSchema,
+  shipmentResponseSchema,
+  trackSnapshotResponseSchema,
+} from "./response-schemas.js";
 
 const shipmentUuidParamsSchema = z.object({
   id: z.uuid("Invalid shipment ID"),
@@ -47,120 +52,144 @@ export async function registerShipmentRoutes(
 ): Promise<void> {
   const { service, realtime, trackCache } = deps;
 
-  app.post("/shipments", async (request, reply) => {
-    const body = parseWithSchema(createShipmentBodySchema, request.body);
-    if (!body.ok) return sendError(reply, body.error);
+  app.post(
+    "/shipments",
+    { schema: { response: { 201: shipmentResponseSchema } } },
+    async (request, reply) => {
+      const body = parseWithSchema(createShipmentBodySchema, request.body);
+      if (!body.ok) return sendError(reply, body.error);
 
-    const result = await service.createShipment(body.value);
-    return sendResult(reply, result, 201);
-  });
+      const result = await service.createShipment(body.value);
+      return sendResult(reply, result, 201);
+    },
+  );
 
-  app.get("/shipments", async (_request, reply) => {
-    const result = await service.listShipments();
-    return sendResult(reply, result);
-  });
+  app.get(
+    "/shipments",
+    { schema: { response: { 200: shipmentListResponseSchema } } },
+    async (_request, reply) => {
+      const result = await service.listShipments();
+      return sendResult(reply, result);
+    },
+  );
 
-  app.get("/shipments/:id", async (request, reply) => {
-    const params = parseWithSchema(
-      shipmentIdentifierParamsSchema,
-      request.params,
-    );
-    if (!params.ok) return sendError(reply, params.error);
-
-    const result = await service.getShipment(params.value.id);
-    return sendResult(reply, result);
-  });
-
-  app.post("/shipments/:id/assign", async (request, reply) => {
-    const params = parseWithSchema(shipmentUuidParamsSchema, request.params);
-    if (!params.ok) return sendError(reply, params.error);
-
-    const body = parseWithSchema(assignCourierBodySchema, request.body);
-    if (!body.ok) return sendError(reply, body.error);
-
-    const result = await service.assignCourier({
-      shipmentId: params.value.id,
-      courierId: body.value.courierId,
-    });
-    if (!result.ok) return sendError(reply, result.error);
-
-    const shipment = result.value;
-    if (trackCache) {
-      await trackCache.invalidate([shipment.id, shipment.trackingNumber]);
-    }
-
-    if (realtime && shipment.courierId && shipment.assignedAt) {
-      realtime.emitCourierAssigned({
-        shipmentId: shipment.id,
-        courierId: shipment.courierId,
-        assignedAt: shipment.assignedAt.toISOString(),
-      });
-    }
-
-    return reply.code(200).send(shipment);
-  });
-
-  app.post("/shipments/:id/status", async (request, reply) => {
-    const params = parseWithSchema(shipmentUuidParamsSchema, request.params);
-    if (!params.ok) return sendError(reply, params.error);
-
-    const body = parseWithSchema(updateStatusBodySchema, request.body);
-    if (!body.ok) return sendError(reply, body.error);
-
-    const result = await service.updateShipmentStatus({
-      shipmentId: params.value.id,
-      status: body.value.status,
-    });
-    if (!result.ok) return sendError(reply, result.error);
-
-    const shipment = result.value;
-    if (trackCache) {
-      await trackCache.invalidate([shipment.id, shipment.trackingNumber]);
-    }
-
-    if (realtime) {
-      realtime.emitStatusUpdate({
-        shipmentId: shipment.id,
-        status: body.value.status,
-        updatedAt: shipment.updatedAt.toISOString(),
-        completedAt: shipment.completedAt
-          ? shipment.completedAt.toISOString()
-          : null,
-      });
-    }
-
-    return reply.code(200).send(shipment);
-  });
-
-  app.get("/shipments/:id/track", async (request, reply) => {
-    const params = parseWithSchema(
-      shipmentIdentifierParamsSchema,
-      request.params,
-    );
-    if (!params.ok) return sendError(reply, params.error);
-
-    if (trackCache) {
-      const cachedRaw = await trackCache.getRaw(params.value.id);
-      if (cachedRaw !== null) {
-        return reply
-          .code(200)
-          .header("X-Cache", "HIT")
-          .type("application/json; charset=utf-8")
-          .send(cachedRaw);
-      }
-    }
-
-    const result = await service.trackShipment(params.value.id);
-    if (!result.ok) return sendError(reply, result.error);
-
-    if (trackCache) {
-      void trackCache.set(
-        [result.value.shipment.id, result.value.shipment.trackingNumber],
-        result.value,
+  app.get(
+    "/shipments/:id",
+    { schema: { response: { 200: shipmentResponseSchema } } },
+    async (request, reply) => {
+      const params = parseWithSchema(
+        shipmentIdentifierParamsSchema,
+        request.params,
       );
-      reply.header("X-Cache", "MISS");
-    }
+      if (!params.ok) return sendError(reply, params.error);
 
-    return reply.code(200).send(result.value);
-  });
+      const result = await service.getShipment(params.value.id);
+      return sendResult(reply, result);
+    },
+  );
+
+  app.post(
+    "/shipments/:id/assign",
+    { schema: { response: { 200: shipmentResponseSchema } } },
+    async (request, reply) => {
+      const params = parseWithSchema(shipmentUuidParamsSchema, request.params);
+      if (!params.ok) return sendError(reply, params.error);
+
+      const body = parseWithSchema(assignCourierBodySchema, request.body);
+      if (!body.ok) return sendError(reply, body.error);
+
+      const result = await service.assignCourier({
+        shipmentId: params.value.id,
+        courierId: body.value.courierId,
+      });
+      if (!result.ok) return sendError(reply, result.error);
+
+      const shipment = result.value;
+      if (trackCache) {
+        await trackCache.invalidate([shipment.id, shipment.trackingNumber]);
+      }
+
+      if (realtime && shipment.courierId && shipment.assignedAt) {
+        realtime.emitCourierAssigned({
+          shipmentId: shipment.id,
+          courierId: shipment.courierId,
+          assignedAt: shipment.assignedAt.toISOString(),
+        });
+      }
+
+      return reply.code(200).send(shipment);
+    },
+  );
+
+  app.post(
+    "/shipments/:id/status",
+    { schema: { response: { 200: shipmentResponseSchema } } },
+    async (request, reply) => {
+      const params = parseWithSchema(shipmentUuidParamsSchema, request.params);
+      if (!params.ok) return sendError(reply, params.error);
+
+      const body = parseWithSchema(updateStatusBodySchema, request.body);
+      if (!body.ok) return sendError(reply, body.error);
+
+      const result = await service.updateShipmentStatus({
+        shipmentId: params.value.id,
+        status: body.value.status,
+      });
+      if (!result.ok) return sendError(reply, result.error);
+
+      const shipment = result.value;
+      if (trackCache) {
+        await trackCache.invalidate([shipment.id, shipment.trackingNumber]);
+      }
+
+      if (realtime) {
+        realtime.emitStatusUpdate({
+          shipmentId: shipment.id,
+          status: body.value.status,
+          updatedAt: shipment.updatedAt.toISOString(),
+          completedAt: shipment.completedAt
+            ? shipment.completedAt.toISOString()
+            : null,
+        });
+      }
+
+      return reply.code(200).send(shipment);
+    },
+  );
+
+  app.get(
+    "/shipments/:id/track",
+    { schema: { response: { 200: trackSnapshotResponseSchema } } },
+    async (request, reply) => {
+      const params = parseWithSchema(
+        shipmentIdentifierParamsSchema,
+        request.params,
+      );
+      if (!params.ok) return sendError(reply, params.error);
+
+      if (trackCache) {
+        const cachedRaw = await trackCache.getRaw(params.value.id);
+        if (cachedRaw !== null) {
+          return reply
+            .code(200)
+            .header("X-Cache", "HIT")
+            .type("application/json; charset=utf-8")
+            .send(Buffer.from(cachedRaw));
+        }
+      }
+
+      const result = await service.trackShipment(params.value.id);
+      if (!result.ok) return sendError(reply, result.error);
+
+      if (trackCache) {
+        void trackCache.set(
+          [result.value.shipment.id, result.value.shipment.trackingNumber],
+          result.value,
+        );
+        reply.header("X-Cache", "MISS");
+      }
+
+      return reply.code(200).send(result.value);
+    },
+  );
 }
