@@ -59,6 +59,16 @@ redis.call("PEXPIRE", key, ttl_ms)
 return { allowed, math.floor(tokens), retry_after_sec }
 `;
 
+interface RedisWithTokenBucket extends Redis {
+  consumeTokenBucket?: (
+    key: string,
+    capacity: string,
+    refillRate: string,
+    nowMs: string,
+    ttlMs: string,
+  ) => Promise<unknown>;
+}
+
 export function evaluateTokenBucket(
   previous: TokenBucketState | undefined,
   nowMs: number,
@@ -108,31 +118,47 @@ export class RedisTokenBucketRateLimiter implements RateLimiter {
   private readonly refillRatePerSecond: number;
   private readonly keyPrefix: string;
   private readonly ttlMs: number;
+  private readonly redis: RedisWithTokenBucket;
 
-  constructor(
-    private readonly redis: Redis,
-    config: TokenBucketConfig,
-  ) {
+  constructor(redis: Redis, config: TokenBucketConfig) {
+    this.redis = redis as RedisWithTokenBucket;
     this.capacity = config.capacity;
     this.refillRatePerSecond = config.refillRatePerSecond;
     this.keyPrefix = config.keyPrefix ?? "delivery:ratelimit:location:";
     this.ttlMs =
       Math.ceil((this.capacity / this.refillRatePerSecond) * 2) * 1000;
+
+    if (!this.redis.consumeTokenBucket) {
+      this.redis.defineCommand("consumeTokenBucket", {
+        numberOfKeys: 1,
+        lua: TOKEN_BUCKET_LUA,
+      });
+    }
   }
 
   async consume(key: string): Promise<RateLimitDecision> {
     const redisKey = `${this.keyPrefix}${key}`;
-    const evalResult = await fromPromise(
-      this.redis.eval(
-        TOKEN_BUCKET_LUA,
-        1,
-        redisKey,
-        String(this.capacity),
-        String(this.refillRatePerSecond),
-        String(Date.now()),
-        String(this.ttlMs),
-      ),
-    );
+    const command = this.redis.consumeTokenBucket;
+    const evalPromise = command
+      ? command.call(
+          this.redis,
+          redisKey,
+          String(this.capacity),
+          String(this.refillRatePerSecond),
+          String(Date.now()),
+          String(this.ttlMs),
+        )
+      : this.redis.eval(
+          TOKEN_BUCKET_LUA,
+          1,
+          redisKey,
+          String(this.capacity),
+          String(this.refillRatePerSecond),
+          String(Date.now()),
+          String(this.ttlMs),
+        );
+
+    const evalResult = await fromPromise(evalPromise);
 
     if (!evalResult.ok || !Array.isArray(evalResult.value)) {
       return {

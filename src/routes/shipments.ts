@@ -140,10 +140,13 @@ export async function registerShipmentRoutes(
     if (!params.ok) return sendError(reply, params.error);
 
     if (trackCache) {
-      const cached = await trackCache.get(params.value.id);
-      if (cached) {
-        reply.header("X-Cache", "HIT");
-        return reply.code(200).send(cached);
+      const cachedRaw = await trackCache.getRaw(params.value.id);
+      if (cachedRaw !== null) {
+        return reply
+          .code(200)
+          .header("X-Cache", "HIT")
+          .type("application/json; charset=utf-8")
+          .send(cachedRaw);
       }
     }
 
@@ -151,7 +154,7 @@ export async function registerShipmentRoutes(
     if (!result.ok) return sendError(reply, result.error);
 
     if (trackCache) {
-      await trackCache.set(
+      void trackCache.set(
         [result.value.shipment.id, result.value.shipment.trackingNumber],
         result.value,
       );
