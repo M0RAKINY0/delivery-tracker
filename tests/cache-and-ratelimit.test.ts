@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type { Redis } from "ioredis";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import {
@@ -7,40 +8,36 @@ import {
   type RateLimiter,
   type TokenBucketState,
 } from "../src/redis/rate-limiter.js";
-import type { TrackCache } from "../src/redis/track-cache.js";
-import {
-  DeliveryService,
-  type TrackingSnapshot,
-} from "../src/services/delivery.service.js";
+import { RedisTrackCache } from "../src/redis/track-cache.js";
+import { DeliveryService } from "../src/services/delivery.service.js";
 import { InMemoryDeliveryRepository } from "./helpers/in-memory-repository.js";
 
-class InMemoryTrackCache implements TrackCache {
-  private readonly store = new Map<string, string>();
+/** Map-backed stand-in for the few ioredis calls RedisTrackCache makes. */
+function createMapRedis(): Redis {
+  const store = new Map<string, string>();
+  const batch = () => {
+    const writes: Array<() => void> = [];
+    const chain = {
+      set(key: string, value: string) {
+        writes.push(() => store.set(key, value));
+        return chain;
+      },
+      async exec() {
+        for (const write of writes) write();
+        return [];
+      },
+    };
+    return chain;
+  };
 
-  async getRaw(identifier: string): Promise<string | null> {
-    return this.store.get(identifier.trim().toLowerCase()) ?? null;
-  }
-
-  async get(identifier: string): Promise<TrackingSnapshot | null> {
-    const raw = await this.getRaw(identifier);
-    return raw ? (JSON.parse(raw) as TrackingSnapshot) : null;
-  }
-
-  async set(
-    identifiers: readonly string[],
-    snapshot: TrackingSnapshot,
-  ): Promise<void> {
-    const serialized = JSON.stringify(snapshot);
-    for (const id of identifiers) {
-      this.store.set(id.trim().toLowerCase(), serialized);
-    }
-  }
-
-  async invalidate(identifiers: readonly string[]): Promise<void> {
-    for (const id of identifiers) {
-      this.store.delete(id.trim().toLowerCase());
-    }
-  }
+  return {
+    get: async (key: string) => store.get(key) ?? null,
+    mget: async (...keys: string[]) => keys.map((k) => store.get(k) ?? null),
+    del: async (...keys: string[]) =>
+      keys.filter((key) => store.delete(key)).length,
+    pipeline: batch,
+    multi: batch,
+  } as unknown as Redis;
 }
 
 class ClockTokenBucketRateLimiter implements RateLimiter {
@@ -101,7 +98,7 @@ describe("Track cache and location ping rate limiting", () => {
 
   it("caches GET /shipments/:id/track and invalidates on assign, status, and ping writes", async () => {
     const repo = new InMemoryDeliveryRepository();
-    const trackCache = new InMemoryTrackCache();
+    const trackCache = new RedisTrackCache(createMapRedis());
     app = await buildApp({
       logger: false,
       realtime: false,
