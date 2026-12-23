@@ -14,6 +14,7 @@ import {
 import type {
   DeliveryRepository,
   PingWindowOptions,
+  ShipmentWithCourier,
 } from "../../src/repositories/delivery.repository.js";
 
 export class InMemoryDeliveryRepository implements DeliveryRepository {
@@ -92,6 +93,30 @@ export class InMemoryDeliveryRepository implements DeliveryRepository {
     return ok(found);
   }
 
+  async findShipmentWithCourierById(
+    id: string,
+  ): Promise<Result<ShipmentWithCourier | undefined, DomainError>> {
+    const shipment = this.shipments.get(id);
+    if (!shipment) return ok(undefined);
+    const courier = shipment.courierId
+      ? (this.couriers.get(shipment.courierId) ?? null)
+      : null;
+    return ok({ shipment, courier });
+  }
+
+  async findShipmentWithCourierByTrackingNumber(
+    trackingNumber: string,
+  ): Promise<Result<ShipmentWithCourier | undefined, DomainError>> {
+    const shipment = [...this.shipments.values()].find(
+      (s) => s.trackingNumber === trackingNumber,
+    );
+    if (!shipment) return ok(undefined);
+    const courier = shipment.courierId
+      ? (this.couriers.get(shipment.courierId) ?? null)
+      : null;
+    return ok({ shipment, courier });
+  }
+
   async findActiveShipmentsByCourierId(
     courierId: string,
   ): Promise<Result<ShipmentRow[], DomainError>> {
@@ -153,6 +178,9 @@ export class InMemoryDeliveryRepository implements DeliveryRepository {
     longitude: number;
     recordedAt?: Date;
   }): Promise<Result<LocationPingRow, DomainError>> {
+    if (!this.couriers.has(input.courierId)) {
+      return err(notFoundError(`Courier '${input.courierId}' not found`));
+    }
     const row: LocationPingRow = {
       id: randomUUID(),
       courierId: input.courierId,

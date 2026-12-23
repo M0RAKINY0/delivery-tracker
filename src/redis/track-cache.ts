@@ -7,6 +7,7 @@ const KEY_PREFIX = "delivery:track:";
 
 export interface TrackCache {
   get(identifier: string): Promise<TrackingSnapshot | null>;
+  getRaw(identifier: string): Promise<string | null>;
   set(
     identifiers: readonly string[],
     snapshot: TrackingSnapshot,
@@ -35,12 +36,20 @@ export class RedisTrackCache implements TrackCache {
     this.ttlSeconds = options?.ttlSeconds ?? DEFAULT_TTL_SECONDS;
   }
 
-  async get(identifier: string): Promise<TrackingSnapshot | null> {
+  async getRaw(identifier: string): Promise<string | null> {
     const rawResult = await fromPromise(this.redis.get(cacheKey(identifier)));
     if (!rawResult.ok || rawResult.value === null) {
       return null;
     }
-    return safeParseJson<TrackingSnapshot>(rawResult.value);
+    return rawResult.value;
+  }
+
+  async get(identifier: string): Promise<TrackingSnapshot | null> {
+    const raw = await this.getRaw(identifier);
+    if (raw === null) {
+      return null;
+    }
+    return safeParseJson<TrackingSnapshot>(raw);
   }
 
   async set(

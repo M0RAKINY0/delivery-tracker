@@ -8,7 +8,11 @@ import {
   type ShipmentRow,
   shipments,
 } from "../db/schema.js";
-import { type DomainError, internalError } from "../domain/errors.js";
+import {
+  type DomainError,
+  internalError,
+  notFoundError,
+} from "../domain/errors.js";
 import { err, fromPromise, ok, type Result } from "../domain/result.js";
 import {
   ACTIVE_SHIPMENT_STATUSES,
@@ -19,6 +23,11 @@ export interface PingWindowOptions {
   since?: Date | null;
   until?: Date | null;
   limit: number;
+}
+
+export interface ShipmentWithCourier {
+  shipment: ShipmentRow;
+  courier: CourierRow | null;
 }
 
 export interface DeliveryRepository {
@@ -42,6 +51,12 @@ export interface DeliveryRepository {
   findShipmentByTrackingNumber(
     trackingNumber: string,
   ): Promise<Result<ShipmentRow | undefined, DomainError>>;
+  findShipmentWithCourierById(
+    id: string,
+  ): Promise<Result<ShipmentWithCourier | undefined, DomainError>>;
+  findShipmentWithCourierByTrackingNumber(
+    trackingNumber: string,
+  ): Promise<Result<ShipmentWithCourier | undefined, DomainError>>;
   findActiveShipmentsByCourierId(
     courierId: string,
   ): Promise<Result<ShipmentRow[], DomainError>>;
@@ -67,6 +82,13 @@ export interface DeliveryRepository {
     courierId: string,
     options: PingWindowOptions,
   ): Promise<Result<LocationPingRow[], DomainError>>;
+}
+
+function getPostgresErrorCode(error: Error): string | undefined {
+  const direct = (error as { code?: unknown }).code;
+  if (typeof direct === "string") return direct;
+  const cause = (error as { cause?: { code?: unknown } }).cause;
+  return typeof cause?.code === "string" ? cause.code : undefined;
 }
 
 async function runQuery<T>(
@@ -168,6 +190,38 @@ export class DrizzleDeliveryRepository implements DeliveryRepository {
     return ok(result.value[0]);
   }
 
+  async findShipmentWithCourierById(
+    id: string,
+  ): Promise<Result<ShipmentWithCourier | undefined, DomainError>> {
+    const result = await runQuery(
+      this.db
+        .select({ shipment: shipments, courier: couriers })
+        .from(shipments)
+        .leftJoin(couriers, eq(shipments.courierId, couriers.id))
+        .where(eq(shipments.id, id))
+        .limit(1),
+      "Failed to find shipment with courier",
+    );
+    if (!result.ok) return result;
+    return ok(result.value[0]);
+  }
+
+  async findShipmentWithCourierByTrackingNumber(
+    trackingNumber: string,
+  ): Promise<Result<ShipmentWithCourier | undefined, DomainError>> {
+    const result = await runQuery(
+      this.db
+        .select({ shipment: shipments, courier: couriers })
+        .from(shipments)
+        .leftJoin(couriers, eq(shipments.courierId, couriers.id))
+        .where(eq(shipments.trackingNumber, trackingNumber))
+        .limit(1),
+      "Failed to find shipment with courier by tracking number",
+    );
+    if (!result.ok) return result;
+    return ok(result.value[0]);
+  }
+
   findActiveShipmentsByCourierId(
     courierId: string,
   ): Promise<Result<ShipmentRow[], DomainError>> {
@@ -242,7 +296,7 @@ export class DrizzleDeliveryRepository implements DeliveryRepository {
     longitude: number;
     recordedAt?: Date;
   }): Promise<Result<LocationPingRow, DomainError>> {
-    const result = await runQuery(
+    const result = await fromPromise(
       this.db
         .insert(locationPings)
         .values({
@@ -252,9 +306,17 @@ export class DrizzleDeliveryRepository implements DeliveryRepository {
           ...(input.recordedAt ? { recordedAt: input.recordedAt } : {}),
         })
         .returning(),
-      "Failed to insert location ping",
     );
-    if (!result.ok) return result;
+    if (!result.ok) {
+      if (getPostgresErrorCode(result.error) === "23503") {
+        return err(notFoundError(`Courier '${input.courierId}' not found`));
+      }
+      return err(
+        internalError(
+          `Failed to insert location ping: ${result.error.message}`,
+        ),
+      );
+    }
     const row = result.value[0];
     return row ? ok(row) : err(internalError("Failed to insert location ping"));
   }

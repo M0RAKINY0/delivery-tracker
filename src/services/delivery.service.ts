@@ -12,7 +12,10 @@ import {
   validateTransition,
 } from "../domain/state-machine.js";
 import { generateTrackingNumber } from "../domain/tracking-number.js";
-import type { DeliveryRepository } from "../repositories/delivery.repository.js";
+import type {
+  DeliveryRepository,
+  ShipmentWithCourier,
+} from "../repositories/delivery.repository.js";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -74,7 +77,12 @@ export class DeliveryService {
     shipmentId: string;
     courierId: string;
   }): Promise<Result<ShipmentRow, DomainError>> {
-    const shipmentResult = await this.repo.findShipmentById(input.shipmentId);
+    const [shipmentResult, courierResult, activeResult] = await Promise.all([
+      this.repo.findShipmentById(input.shipmentId),
+      this.repo.findCourierById(input.courierId),
+      this.repo.findActiveShipmentsByCourierId(input.courierId),
+    ]);
+
     if (!shipmentResult.ok) return shipmentResult;
     const shipment = shipmentResult.value;
     if (!shipment) {
@@ -92,15 +100,11 @@ export class DeliveryService {
       );
     }
 
-    const courierResult = await this.repo.findCourierById(input.courierId);
     if (!courierResult.ok) return courierResult;
     if (!courierResult.value) {
       return err(notFoundError(`Courier '${input.courierId}' not found`));
     }
 
-    const activeResult = await this.repo.findActiveShipmentsByCourierId(
-      input.courierId,
-    );
     if (!activeResult.ok) return activeResult;
     const conflicting = activeResult.value.find((s) => s.id !== shipment.id);
     if (conflicting) {
@@ -162,18 +166,12 @@ export class DeliveryService {
     longitude: number;
     recordedAt?: Date;
   }): Promise<Result<RecordedPingResult, DomainError>> {
-    const courierResult = await this.repo.findCourierById(input.courierId);
-    if (!courierResult.ok) return courierResult;
-    if (!courierResult.value) {
-      return err(notFoundError(`Courier '${input.courierId}' not found`));
-    }
+    const [pingResult, activeResult] = await Promise.all([
+      this.repo.createLocationPing(input),
+      this.repo.findActiveShipmentsByCourierId(input.courierId),
+    ]);
 
-    const pingResult = await this.repo.createLocationPing(input);
     if (!pingResult.ok) return pingResult;
-
-    const activeResult = await this.repo.findActiveShipmentsByCourierId(
-      input.courierId,
-    );
     if (!activeResult.ok) return activeResult;
 
     return ok({
@@ -188,9 +186,14 @@ export class DeliveryService {
   async trackShipment(
     idOrTracking: string,
   ): Promise<Result<TrackingSnapshot, DomainError>> {
-    const shipmentResult = await this.getShipment(idOrTracking);
-    if (!shipmentResult.ok) return shipmentResult;
-    const shipment = shipmentResult.value;
+    const joinedResult =
+      await this.findShipmentWithCourierByIdentifier(idOrTracking);
+    if (!joinedResult.ok) return joinedResult;
+    if (!joinedResult.value) {
+      return err(notFoundError(`Shipment '${idOrTracking}' not found`));
+    }
+
+    const { shipment, courier } = joinedResult.value;
 
     if (!shipment.courierId) {
       return ok({
@@ -201,22 +204,21 @@ export class DeliveryService {
       });
     }
 
-    const [courierResult, pingsResult] = await Promise.all([
-      this.repo.findCourierById(shipment.courierId),
-      this.repo.listRecentLocationPings(shipment.courierId, {
+    const pingsResult = await this.repo.listRecentLocationPings(
+      shipment.courierId,
+      {
         since: shipment.assignedAt,
         until: shipment.completedAt,
         limit: TRACK_HISTORY_LIMIT,
-      }),
-    ]);
+      },
+    );
 
-    if (!courierResult.ok) return courierResult;
     if (!pingsResult.ok) return pingsResult;
 
     const history = pingsResult.value;
     return ok({
       shipment,
-      courier: courierResult.value ?? null,
+      courier,
       latestLocation: history[0] ?? null,
       locationHistory: history,
     });
@@ -229,5 +231,16 @@ export class DeliveryService {
       return this.repo.findShipmentById(idOrTracking);
     }
     return this.repo.findShipmentByTrackingNumber(idOrTracking.toUpperCase());
+  }
+
+  private findShipmentWithCourierByIdentifier(
+    idOrTracking: string,
+  ): Promise<Result<ShipmentWithCourier | undefined, DomainError>> {
+    if (UUID_REGEX.test(idOrTracking)) {
+      return this.repo.findShipmentWithCourierById(idOrTracking);
+    }
+    return this.repo.findShipmentWithCourierByTrackingNumber(
+      idOrTracking.toUpperCase(),
+    );
   }
 }

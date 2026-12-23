@@ -17,8 +17,12 @@ import { InMemoryDeliveryRepository } from "./helpers/in-memory-repository.js";
 class InMemoryTrackCache implements TrackCache {
   private readonly store = new Map<string, string>();
 
+  async getRaw(identifier: string): Promise<string | null> {
+    return this.store.get(identifier.trim().toLowerCase()) ?? null;
+  }
+
   async get(identifier: string): Promise<TrackingSnapshot | null> {
-    const raw = this.store.get(identifier.trim().toLowerCase());
+    const raw = await this.getRaw(identifier);
     return raw ? (JSON.parse(raw) as TrackingSnapshot) : null;
   }
 

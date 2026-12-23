@@ -34,5 +34,22 @@ describe("Live tracking map UI routes", () => {
     const css = await app.inject({ method: "GET", url: "/styles.css" });
     expect(css.statusCode).toBe(200);
     expect(css.headers["content-type"]).toContain("text/css");
+    expect(css.headers.etag).toBeTruthy();
+    expect(css.headers["cache-control"]).toBe("public, max-age=60");
+  });
+
+  it("returns 304 Not Modified when If-None-Match matches the asset ETag", async () => {
+    const first = await app.inject({ method: "GET", url: "/" });
+    expect(first.statusCode).toBe(200);
+    const etag = first.headers.etag;
+    expect(typeof etag).toBe("string");
+
+    const second = await app.inject({
+      method: "GET",
+      url: "/",
+      headers: { "if-none-match": String(etag) },
+    });
+    expect(second.statusCode).toBe(304);
+    expect(second.body).toBe("");
   });
 });

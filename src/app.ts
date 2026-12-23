@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, LogController } from "fastify";
 import {
   createSocketRealtime,
   type RealtimeBroadcaster,
@@ -13,6 +13,7 @@ import type { DeliveryService } from "./services/delivery.service.js";
 
 export interface BuildAppOptions {
   logger?: boolean | { level: string };
+  disableRequestLogging?: boolean;
   health: HealthCheckDeps;
   deliveryService?: DeliveryService;
   realtime?: RealtimeBroadcaster | false;
@@ -25,6 +26,9 @@ export async function buildApp(
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? true,
+    logController: new LogController({
+      disableRequestLogging: options.disableRequestLogging ?? true,
+    }),
   });
 
   const realtime =

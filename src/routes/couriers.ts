@@ -6,6 +6,11 @@ import type { RateLimiter } from "../redis/rate-limiter.js";
 import type { TrackCache } from "../redis/track-cache.js";
 import type { DeliveryService } from "../services/delivery.service.js";
 import { parseWithSchema, sendError, sendResult } from "./http-helpers.js";
+import {
+  courierListResponseSchema,
+  courierResponseSchema,
+  locationPingResponseSchema,
+} from "./response-schemas.js";
 
 const courierIdParamsSchema = z.object({
   id: z.uuid("Invalid courier ID"),
@@ -34,78 +39,90 @@ export async function registerCourierRoutes(
 ): Promise<void> {
   const { service, realtime, trackCache, locationRateLimiter } = deps;
 
-  app.post("/couriers", async (request, reply) => {
-    const body = parseWithSchema(createCourierBodySchema, request.body);
-    if (!body.ok) return sendError(reply, body.error);
+  app.post(
+    "/couriers",
+    { schema: { response: { 201: courierResponseSchema } } },
+    async (request, reply) => {
+      const body = parseWithSchema(createCourierBodySchema, request.body);
+      if (!body.ok) return sendError(reply, body.error);
 
-    const result = await service.createCourier(body.value);
-    return sendResult(reply, result, 201);
-  });
+      const result = await service.createCourier(body.value);
+      return sendResult(reply, result, 201);
+    },
+  );
 
-  app.get("/couriers", async (_request, reply) => {
-    const result = await service.listCouriers();
-    return sendResult(reply, result);
-  });
+  app.get(
+    "/couriers",
+    { schema: { response: { 200: courierListResponseSchema } } },
+    async (_request, reply) => {
+      const result = await service.listCouriers();
+      return sendResult(reply, result);
+    },
+  );
 
-  app.post("/couriers/:id/location", async (request, reply) => {
-    const params = parseWithSchema(courierIdParamsSchema, request.params);
-    if (!params.ok) return sendError(reply, params.error);
+  app.post(
+    "/couriers/:id/location",
+    { schema: { response: { 201: locationPingResponseSchema } } },
+    async (request, reply) => {
+      const params = parseWithSchema(courierIdParamsSchema, request.params);
+      if (!params.ok) return sendError(reply, params.error);
 
-    if (locationRateLimiter) {
-      const decision = await locationRateLimiter.consume(params.value.id);
-      const headers = {
-        "X-RateLimit-Limit": String(decision.limit),
-        "X-RateLimit-Remaining": String(decision.remaining),
-      };
-      reply.header("X-RateLimit-Limit", headers["X-RateLimit-Limit"]);
-      reply.header("X-RateLimit-Remaining", headers["X-RateLimit-Remaining"]);
+      if (locationRateLimiter) {
+        const decision = await locationRateLimiter.consume(params.value.id);
+        const headers = {
+          "X-RateLimit-Limit": String(decision.limit),
+          "X-RateLimit-Remaining": String(decision.remaining),
+        };
+        reply.header("X-RateLimit-Limit", headers["X-RateLimit-Limit"]);
+        reply.header("X-RateLimit-Remaining", headers["X-RateLimit-Remaining"]);
 
-      if (!decision.allowed) {
-        return sendError(
-          reply,
-          rateLimitError(
-            "Location ping rate limit exceeded",
-            decision.retryAfterSeconds,
-            headers,
-          ),
-        );
+        if (!decision.allowed) {
+          return sendError(
+            reply,
+            rateLimitError(
+              "Location ping rate limit exceeded",
+              decision.retryAfterSeconds,
+              headers,
+            ),
+          );
+        }
       }
-    }
 
-    const body = parseWithSchema(locationPingBodySchema, request.body);
-    if (!body.ok) return sendError(reply, body.error);
+      const body = parseWithSchema(locationPingBodySchema, request.body);
+      if (!body.ok) return sendError(reply, body.error);
 
-    const result = await service.recordLocationPing({
-      courierId: params.value.id,
-      latitude: body.value.latitude,
-      longitude: body.value.longitude,
-      ...(body.value.recordedAt ? { recordedAt: body.value.recordedAt } : {}),
-    });
+      const result = await service.recordLocationPing({
+        courierId: params.value.id,
+        latitude: body.value.latitude,
+        longitude: body.value.longitude,
+        ...(body.value.recordedAt ? { recordedAt: body.value.recordedAt } : {}),
+      });
 
-    if (!result.ok) return sendError(reply, result.error);
+      if (!result.ok) return sendError(reply, result.error);
 
-    const { ping, activeShipments } = result.value;
+      const { ping, activeShipments } = result.value;
 
-    if (trackCache && activeShipments.length > 0) {
-      const keysToInvalidate = activeShipments.flatMap((s) => [
-        s.id,
-        s.trackingNumber,
-      ]);
-      await trackCache.invalidate(keysToInvalidate);
-    }
-
-    if (realtime) {
-      for (const shipment of activeShipments) {
-        realtime.emitLocationUpdate({
-          shipmentId: shipment.id,
-          courierId: ping.courierId,
-          latitude: ping.latitude,
-          longitude: ping.longitude,
-          recordedAt: ping.recordedAt.toISOString(),
-        });
+      if (trackCache && activeShipments.length > 0) {
+        const keysToInvalidate = activeShipments.flatMap((s) => [
+          s.id,
+          s.trackingNumber,
+        ]);
+        await trackCache.invalidate(keysToInvalidate);
       }
-    }
 
-    return reply.code(201).send(ping);
-  });
+      if (realtime) {
+        for (const shipment of activeShipments) {
+          realtime.emitLocationUpdate({
+            shipmentId: shipment.id,
+            courierId: ping.courierId,
+            latitude: ping.latitude,
+            longitude: ping.longitude,
+            recordedAt: ping.recordedAt.toISOString(),
+          });
+        }
+      }
+
+      return reply.code(201).send(ping);
+    },
+  );
 }
