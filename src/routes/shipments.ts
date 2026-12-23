@@ -167,25 +167,26 @@ export async function registerShipmentRoutes(
       );
       if (!params.ok) return sendError(reply, params.error);
 
-      if (trackCache) {
-        const cachedRaw = await trackCache.getRaw(params.value.id);
-        if (cachedRaw !== null) {
-          return reply
-            .code(200)
-            .header("X-Cache", "HIT")
-            .type("application/json; charset=utf-8")
-            .send(Buffer.from(cachedRaw));
-        }
+      const cached = await trackCache?.lookup(params.value.id);
+      if (cached && cached.raw !== null) {
+        return reply
+          .code(200)
+          .header("X-Cache", "HIT")
+          .type("application/json; charset=utf-8")
+          .send(Buffer.from(cached.raw));
       }
 
       const result = await service.trackShipment(params.value.id);
       if (!result.ok) return sendError(reply, result.error);
 
-      if (trackCache) {
-        void trackCache.set(
-          [result.value.shipment.id, result.value.shipment.trackingNumber],
-          result.value,
-        );
+      if (trackCache && cached) {
+        if (cached.version !== null) {
+          void trackCache.set(
+            [result.value.shipment.id, result.value.shipment.trackingNumber],
+            result.value,
+            cached.version,
+          );
+        }
         reply.header("X-Cache", "MISS");
       }
 
