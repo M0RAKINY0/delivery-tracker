@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import {
   evaluateTokenBucket,
@@ -31,10 +31,7 @@ function createMapRedis(): Redis {
   };
 
   return {
-    get: async (key: string) => store.get(key) ?? null,
     mget: async (...keys: string[]) => keys.map((k) => store.get(k) ?? null),
-    del: async (...keys: string[]) =>
-      keys.filter((key) => store.delete(key)).length,
     pipeline: batch,
     multi: batch,
   } as unknown as Redis;
@@ -179,6 +176,74 @@ describe("Track cache and location ping rate limiting", () => {
     });
     expect(afterPing.headers["x-cache"]).toBe("MISS");
     expect(afterPing.json().latestLocation.latitude).toBe(6.45);
+  });
+
+  it("does not serve a location that a ping replaced while /track was loading", async () => {
+    const repo = new InMemoryDeliveryRepository();
+    const server = await buildApp({
+      logger: false,
+      realtime: false,
+      health: {
+        checkPostgres: async () => true,
+        checkRedis: async () => true,
+      },
+      deliveryService: new DeliveryService(repo),
+      trackCache: new RedisTrackCache(createMapRedis()),
+    });
+    app = server;
+
+    const courier = (
+      await server.inject({
+        method: "POST",
+        url: "/couriers",
+        payload: { name: "Emeka" },
+      })
+    ).json<{ id: string }>();
+    const shipment = (
+      await server.inject({
+        method: "POST",
+        url: "/shipments",
+        payload: { pickupAddress: "Yaba", dropoffAddress: "Ikeja" },
+      })
+    ).json<{ id: string; trackingNumber: string }>();
+    await server.inject({
+      method: "POST",
+      url: `/shipments/${shipment.id}/assign`,
+      payload: { courierId: courier.id },
+    });
+
+    const sendPing = (latitude: number) =>
+      server.inject({
+        method: "POST",
+        url: `/couriers/${courier.id}/location`,
+        payload: { latitude, longitude: 3.37 },
+      });
+    await sendPing(6.51);
+
+    // A new ping lands after /track has read the old one from the database.
+    const readPings = repo.listRecentLocationPings.bind(repo);
+    vi.spyOn(repo, "listRecentLocationPings").mockImplementationOnce(
+      async (...args) => {
+        const oldPings = await readPings(...args);
+        await sendPing(6.6);
+        return oldPings;
+      },
+    );
+    await server.inject({
+      method: "GET",
+      url: `/shipments/${shipment.id}/track`,
+    });
+
+    for (const identifier of [shipment.id, shipment.trackingNumber]) {
+      const next = await server.inject({
+        method: "GET",
+        url: `/shipments/${identifier}/track`,
+      });
+      const latitudes = next
+        .json<{ locationHistory: Array<{ latitude: number }> }>()
+        .locationHistory.map((ping) => ping.latitude);
+      expect(latitudes).toContain(6.6);
+    }
   });
 
   it("enforces per-courier token-bucket rate limits on POST /couriers/:id/location", async () => {
